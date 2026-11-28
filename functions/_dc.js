@@ -47,8 +47,9 @@ function message(v) {
   const name = v.title ? `**${v.title}**\n` : "";
   return {
     username: "DEVOE", avatar_url: AVATAR,
-    content: `## 🔥 New edit just dropped on TikTok\n${name}-# 🇧🇷 Edit nova no TikTok — chega lá e deixa o like.\nhttps://www.tiktok.com/@${USER}/video/${v.id}`,
-    allowed_mentions: { parse: [] }
+    content: `||@everyone||\n## 🔥 New edit just dropped on TikTok\n${name}-# 🇧🇷 Edit nova no TikTok — chega lá e deixa o like.\nhttps://www.tiktok.com/@${USER}/video/${v.id}`,
+    allowed_mentions: { parse: ["everyone"] },
+    flags: 4096                                   // @silent: fundo dourado sem notificar ninguém
   };
 }
 
@@ -69,10 +70,10 @@ export async function notify(env, { force = false, init = false } = {}) {
     await kv.put("dc_seen", JSON.stringify(vids.map(v => v.id).slice(0, 60)));
     return { ok: true, init: true, n: vids.length };
   }
-  if (!(await kv.get("dc_first_done2"))) {         // uma única vez: mostra o vídeo mais recente no canal
+  if (!(await kv.get("dc_first_done3"))) {         // uma única vez: mostra o vídeo mais recente no canal
     const top = [...vids].sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1))[0];
     const r = await fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(message(top)) });
-    if (r.ok) await kv.put("dc_first_done2", "1");
+    if (r.ok) await kv.put("dc_first_done3", "1");
     else return { ok: false, why: "discord " + r.status, detail: (await r.text()).slice(0, 300) };
   }
   const maxSeen = seen.reduce((a, b) => (BigInt(b) > BigInt(a) ? b : a), "0");
