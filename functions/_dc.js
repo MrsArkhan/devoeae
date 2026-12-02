@@ -6,7 +6,7 @@ import { getToken } from "./_tt.js";
 const USER = "devoe.ae";
 const HOOK_HASH = "694b8dafba730f5a4800ff8f012fe2755c1a6582221fdd0e266a952ca4dacc4a";
 const AVATAR = "https://cdn.discordapp.com/icons/1251384560005156864/784f37c93b4b35ce507481320ab333b0.png?size=256";
-const MIN_GAP = 60 * 1000;                   // no máximo uma checagem por minuto
+const MIN_GAP = 5 * 60 * 1000;               // no máximo uma checagem a cada 5 min
 const cleanTitle = d => (d || "").split(/\s\|/)[0].replace(/#\S+/g, "").replace(/\s+/g, " ").trim();
 
 export async function sha256(s) {
@@ -58,11 +58,10 @@ export async function notify(env, { force = false, init = false } = {}) {
   const kv = env.TT_KV; if (!kv) return { ok: false, why: "no kv" };
   const hook = await kv.get("dc_hook"); if (!hook) return { ok: false, why: "no hook" };
   const now = Date.now();
-  if (!force) {
-    const last = +(await kv.get("dc_last") || 0);
-    if (now - last < MIN_GAP) return { ok: true, skipped: true };
-  }
-  await kv.put("dc_last", String(now));
+  // intervalo mínimo guardado no cache do Cloudflare (não gasta escrita do KV, que tem limite diário)
+  const ck = new Request("https://devoe.com.br/__dc_last");
+  if (!force && await caches.default.match(ck)) return { ok: true, skipped: true };
+  await caches.default.put(ck, new Response("1", { headers: { "cache-control": `max-age=${MIN_GAP / 1000}` } }));
   const vids = await latestVideos(env);
   if (!vids.length) return { ok: false, why: "no videos" };
   const seen = (await kv.get("dc_seen", "json")) || [];
@@ -85,6 +84,6 @@ export async function notify(env, { force = false, init = false } = {}) {
     if (r.ok || r.status === 204) sent.push(v.id); else break;
   }
   const all = [...new Set([...sent, ...vids.filter(v => !fresh.includes(v)).map(v => v.id), ...seen])].slice(0, 60);
-  await kv.put("dc_seen", JSON.stringify(all));
+  if (JSON.stringify(all) !== JSON.stringify(seen)) await kv.put("dc_seen", JSON.stringify(all));   // só grava se mudou
   return { ok: true, sent };
 }

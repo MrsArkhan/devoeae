@@ -215,7 +215,7 @@ export async function tick(env) {
     if (!tie) await addPts(env, w.uid, PTS.win);
     bt.done = true; out.push(bt.n);
   }
-  await putJ(env, "mm_battles", battles);
+  if (out.length || battles.some(b => b.done && !b._saved)) { battles.forEach(b => { if (b.done) b._saved = true; }); await putJ(env, "mm_battles", battles); }
   return { ok: true, announced: out };
 }
 
@@ -234,7 +234,8 @@ export async function bumpTick(env) {
   }
   const msgs = await api(env, `/channels/${ch}/messages?limit=30`);
   const done = (await getJ(env, "mm_bumps", [])).slice(-200);
-  let last = +(await env.TT_KV.get("mm_last_bump") || 0), lastId = await env.TT_KV.get("mm_last_bump_id");
+  const before = done.length, prevLast = await env.TT_KV.get("mm_last_bump");
+  let last = +(prevLast || 0), lastId = await env.TT_KV.get("mm_last_bump_id");
   const awarded = [];
   for (const m of msgs.slice().reverse()) {
     if (!m.author || m.author.id !== DISBOARD) continue;
@@ -251,8 +252,8 @@ export async function bumpTick(env) {
     try { await api(env, `/channels/${ch}/messages`, "POST", { content: `💠 Thanks for bumping, <@${uid}>! **+${PTS.bump}** points (total **${total}**). Next bump in 2h.\n-# 🇧🇷 Valeu pelo bump! Use \`/points\` para ver seus pontos.`,
       allowed_mentions: { parse: [] }, message_reference: { message_id: m.id, fail_if_not_exists: false } }); } catch (_) {}
   }
-  await putJ(env, "mm_bumps", done);
-  if (last) { await env.TT_KV.put("mm_last_bump", String(last)); if (lastId) await env.TT_KV.put("mm_last_bump_id", lastId); }
+  if (awarded.length || done.length !== before) await putJ(env, "mm_bumps", done);     // só grava o que mudou (KV tem limite diário)
+  if (last && String(last) !== prevLast) { await env.TT_KV.put("mm_last_bump", String(last)); if (lastId) await env.TT_KV.put("mm_last_bump_id", lastId); }
 
   // lembrete: 2h depois do último bump, uma vez por ciclo
   let dm = 0;
