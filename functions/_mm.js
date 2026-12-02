@@ -2,8 +2,8 @@
 // Roda como "Interactions Endpoint" do Discord: o Discord chama /api/mm quando alguém aperta um botão.
 // O token do bot fica só no KV (TT_KV, chave "mm_token"), nunca no código.
 
-export const APP_ID = "__APP_ID__";
-export const PUBLIC_KEY = "__PUBLIC_KEY__";
+export const APP_ID = "1577091238446764042";
+export const PUBLIC_KEY = "aee6d783e569fdc39441703a88d2f8523311196179c67f551d1f155488ed5c0f";
 export const GUILD = "1251384560005156864";
 export const BATTLE_CH = "1414422211821047868";
 const GOLD = 0xD9A900;
