@@ -293,9 +293,9 @@ export async function setupLevelRoles(env, onlyPos = false) {
     if (!ex) ex = await api(env, `/guilds/${GUILD}/roles`, "POST", { name: r.name, color: r.color, hoist: r.hoist, mentionable: false, permissions: String(r.perms) });
     out[r.lvl] = ex.id;
   }
-  // posição: logo abaixo do cargo do Koya (bot só consegue dar cargos que estão abaixo do dele)
+  // posição: maior nível em cima, logo abaixo do cargo do Master Mind (que fica abaixo do Koya, que é quem dá os cargos)
   const all = await api(env, `/guilds/${GUILD}/roles`);
-  const anchor = all.find(x => x.managed && x.tags && x.tags.bot_id && /^Koya$/i.test(x.name)) || all.find(x => /Server Booster/i.test(x.name));   // abaixo do Koya, para ele conseguir dar os cargos
+  const anchor = all.find(x => x.tags && x.tags.bot_id === APP_ID);   // logo abaixo do próprio Master Mind (ele só move cargos abaixo do dele)
   if (anchor) {
     const ids = LEVEL_ROLES.map(r => out[r.lvl]).reverse();       // maior nível mais alto
     const base = anchor.position;                                  // ficam logo abaixo do booster
