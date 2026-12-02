@@ -1,0 +1,269 @@
+// Master Mind — bot do servidor DEVOE: batalhas de edit automáticas, pontos e lembrete de bump.
+// Roda como "Interactions Endpoint" do Discord: o Discord chama /api/mm quando alguém aperta um botão.
+// O token do bot fica só no KV (TT_KV, chave "mm_token"), nunca no código.
+
+export const APP_ID = "__APP_ID__";
+export const PUBLIC_KEY = "__PUBLIC_KEY__";
+export const GUILD = "1251384560005156864";
+export const BATTLE_CH = "1414422211821047868";
+const GOLD = 0xD9A900;
+const API = "https://discord.com/api/v10";
+const SILENT = 4096;                 // @silent: fundo dourado sem notificar
+const EPHEMERAL = 64;
+const DISBOARD = "302050872383242240";
+export const PTS = { bump: 10, battle: 5, win: 25 };   // pontos 💠 por ação
+const LINK_RE = /^https?:\/\/([a-z0-9-]+\.)*(tiktok\.com|youtube\.com|youtu\.be|instagram\.com)\/\S+$/i;
+
+const hex = h => new Uint8Array(h.match(/../g).map(b => parseInt(b, 16)));
+const j = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+const clean = s => String(s || "").replace(/[@#*_`~|<>\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 32);
+
+/* ---------- assinatura do Discord (Ed25519) ---------- */
+export async function verify(req, body) {
+  const sig = req.headers.get("x-signature-ed25519"), ts = req.headers.get("x-signature-timestamp");
+  if (!sig || !ts) return false;
+  const data = new TextEncoder().encode(ts + body);
+  try {
+    const k = await crypto.subtle.importKey("raw", hex(PUBLIC_KEY), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, k, hex(sig), data);
+  } catch (_) {
+    const k = await crypto.subtle.importKey("raw", hex(PUBLIC_KEY), { name: "NODE-ED25519", namedCurve: "NODE-ED25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "NODE-ED25519" }, k, hex(sig), data);
+  }
+}
+
+/* ---------- API do Discord com o token do bot ---------- */
+export async function api(env, path, method = "GET", body) {
+  const tok = await env.TT_KV.get("mm_token");
+  if (!tok) throw new Error("no token");
+  const r = await fetch(API + path, { method, headers: { authorization: "Bot " + tok, "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined });
+  const t = await r.text();
+  let d = null; try { d = t ? JSON.parse(t) : null; } catch (_) { d = t; }
+  if (!r.ok) throw new Error(`discord ${r.status}: ${t.slice(0, 300)}`);
+  return d;
+}
+
+const getJ = async (env, k, def) => (await env.TT_KV.get(k, "json")) || def;
+const putJ = (env, k, v) => env.TT_KV.put(k, JSON.stringify(v));
+
+/* ---------- painel fixo do canal ---------- */
+export function panel() {
+  return {
+    content: "||@everyone||",
+    allowed_mentions: { parse: ["everyone"] }, flags: SILENT,
+    embeds: [{
+      color: GOLD, title: "⚔️ Edit Battles",
+      description:
+        "**1v1 edit battles — the community picks the winner.**\n" +
+        "**1 ・** Tap **Join a battle** and send your edit link + editor name.\n" +
+        "**2 ・** As soon as another editor joins, the battle goes live here with a poll.\n" +
+        "**3 ・** Everyone votes for 24h. Most votes wins. 🏆\n" +
+        "💠 Join **+" + PTS.battle + "** points · Win **+" + PTS.win + "** points\n\n" +
+        "-# 🇧🇷 Clique em **Entrar na batalha**, mande o link da sua edit e seu nome de editor. " +
+        "Quando outro editor entrar, a batalha começa aqui com enquete de 24h. Quem tiver mais votos vence.",
+      footer: { text: "Master Mind · DEVOE" }
+    }],
+    components: [{ type: 1, components: [
+      { type: 2, style: 4, custom_id: "mm_join", label: "Join a battle · Entrar na batalha", emoji: { name: "⚔️" } },
+      { type: 2, style: 2, custom_id: "mm_leave", label: "Leave queue · Sair da fila" }
+    ] }]
+  };
+}
+
+const modal = () => ({
+  type: 9, data: {
+    custom_id: "mm_join_m", title: "Join a battle · Entrar na batalha",
+    components: [
+      { type: 1, components: [{ type: 4, custom_id: "link", style: 1, label: "Edit link (TikTok / YouTube / Instagram)",
+        placeholder: "https://www.tiktok.com/@you/video/...", required: true, min_length: 12, max_length: 300 }] },
+      { type: 1, components: [{ type: 4, custom_id: "name", style: 1, label: "Editor name · Nome de editor",
+        placeholder: "Your editor name", required: true, min_length: 2, max_length: 32 }] }
+    ]
+  }
+});
+
+const eph = content => j({ type: 4, data: { content, flags: EPHEMERAL, allowed_mentions: { parse: [] } } });
+
+/* ---------- pontos 💠 ---------- */
+async function addPts(env, uid, n, why) {
+  const p = await getJ(env, "mm_pts", {});
+  p[uid] = (p[uid] || 0) + n;
+  await putJ(env, "mm_pts", p);
+  return p[uid];
+}
+function topList(p, k = 10) {
+  return Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, k);
+}
+export const COMMANDS = [
+  { name: "points", description: "Your 💠 points · Seus pontos 💠", type: 1,
+    options: [{ type: 6, name: "user", description: "Member · Membro", required: false }] },
+  { name: "top", description: "💠 points leaderboard · Ranking de pontos", type: 1 }
+];
+const HOW = "-# 💠 Bump the server **+" + PTS.bump + "** · Join a battle **+" + PTS.battle + "** · Win a battle **+" + PTS.win + "**";
+
+/* ---------- começar uma batalha ---------- */
+async function startBattle(env, a, b) {
+  const n = +(await env.TT_KV.get("mm_count") || 0) + 1;
+  await env.TT_KV.put("mm_count", String(n));
+  const msg = await api(env, `/channels/${BATTLE_CH}/messages`, "POST", {
+    content:
+      `||@everyone||\n## ⚔️ BATTLE #${n} — ${a.name} vs ${b.name}\n` +
+      `🅰️ **${a.name}** (<@${a.uid}>)\n${a.link}\n` +
+      `🅱️ **${b.name}** (<@${b.uid}>)\n${b.link}\n` +
+      `-# Watch both edits and vote below · 24h · most votes wins 🏆\n` +
+      `-# 🇧🇷 Assista as duas edits e vote na enquete. Quem tiver mais votos vence.`,
+    allowed_mentions: { parse: ["everyone"], users: [a.uid, b.uid] }, flags: SILENT,
+    poll: {
+      question: { text: "Who wins? · Quem vence?" },
+      answers: [{ poll_media: { text: a.name.slice(0, 55), emoji: { name: "🅰️" } } },
+                { poll_media: { text: b.name.slice(0, 55), emoji: { name: "🅱️" } } }],
+      duration: 24, allow_multiselect: false
+    }
+  });
+  const battles = await getJ(env, "mm_battles", []);
+  battles.push({ n, id: msg.id, a, b, end: Date.now() + 24 * 3600e3, done: false });
+  await putJ(env, "mm_battles", battles.slice(-50));
+  await addPts(env, a.uid, PTS.battle); await addPts(env, b.uid, PTS.battle);
+  return n;
+}
+
+/* ---------- interações (botões e formulário) ---------- */
+export async function handle(env, it, ctx) {
+  if (it.type === 1) return j({ type: 1 });
+  const user = (it.member && it.member.user) || it.user || {};
+  const cid = it.data && it.data.custom_id;
+
+  if (it.type === 2) {
+    const p = await getJ(env, "mm_pts", {});
+    if (it.data.name === "points") {
+      const o = (it.data.options || [])[0]; const uid = o ? o.value : user.id;
+      const rank = topList(p, 1e6).findIndex(([u]) => u === uid) + 1;
+      return eph(`💠 <@${uid}> has **${p[uid] || 0}** points${rank ? ` · rank **#${rank}**` : ""}.\n${HOW}`);
+    }
+    if (it.data.name === "top") {
+      const t = topList(p);
+      const medal = i => ["🥇", "🥈", "🥉"][i] || `**${i + 1}.**`;
+      const lines = t.length ? t.map(([u, n], i) => `${medal(i)} <@${u}> — **${n}** 💠`).join("\n") : "No points yet · Ninguém pontuou ainda.";
+      return j({ type: 4, data: { embeds: [{ color: GOLD, title: "💠 Top points · Ranking", description: lines + "\n\n" + HOW }], allowed_mentions: { parse: [] } } });
+    }
+  }
+
+  if (it.type === 3 && cid === "mm_join") {
+    const q = await getJ(env, "mm_queue", []);
+    if (q.some(e => e.uid === user.id))
+      return eph("⏳ You're already in the queue — the battle starts as soon as another editor joins.\n-# 🇧🇷 Você já está na fila. A batalha começa quando outro editor entrar.");
+    return j(modal());
+  }
+
+  if (it.type === 3 && cid === "mm_leave") {
+    const q = await getJ(env, "mm_queue", []);
+    const left = q.filter(e => e.uid !== user.id);
+    if (left.length === q.length) return eph("You're not in the queue.\n-# 🇧🇷 Você não está na fila.");
+    await putJ(env, "mm_queue", left);
+    return eph("👋 You left the queue.\n-# 🇧🇷 Você saiu da fila.");
+  }
+
+  if (it.type === 5 && cid === "mm_join_m") {
+    const v = {};
+    for (const row of it.data.components || []) for (const c of row.components || []) v[c.custom_id] = (c.value || "").trim();
+    const link = v.link || "", name = clean(v.name);
+    if (!LINK_RE.test(link))
+      return eph("❌ Send a valid **TikTok, YouTube or Instagram** link to your edit.\n-# 🇧🇷 Mande um link válido do TikTok, YouTube ou Instagram.");
+    if (name.length < 2) return eph("❌ Editor name too short.\n-# 🇧🇷 Nome de editor muito curto.");
+
+    const q = await getJ(env, "mm_queue", []);
+    if (q.some(e => e.uid === user.id)) return eph("⏳ You're already in the queue.\n-# 🇧🇷 Você já está na fila.");
+    const me = { uid: user.id, name, link, t: Date.now() };
+    const opp = q.find(e => e.uid !== user.id);
+    if (!opp) {
+      q.push(me); await putJ(env, "mm_queue", q);
+      return eph("✅ **You're in the queue!** As soon as another editor joins, your battle goes live in this channel.\n-# 🇧🇷 Você está na fila! Quando outro editor entrar, a batalha começa aqui automaticamente.");
+    }
+    await putJ(env, "mm_queue", q.filter(e => e !== opp));
+    ctx.waitUntil(startBattle(env, opp, me).catch(e => env.TT_KV.put("mm_err", String(e).slice(0, 500))));
+    return eph(`🔥 **Opponent found: ${opp.name}!** Your battle is going live in this channel now.\n-# 🇧🇷 Oponente encontrado! A batalha está começando aqui.`);
+  }
+  return eph("Unknown action.");
+}
+
+/* ---------- checagem periódica: anuncia vencedores ---------- */
+export async function tick(env) {
+  if (!(await env.TT_KV.get("mm_token"))) return { ok: false, why: "no token" };
+  const battles = await getJ(env, "mm_battles", []);
+  const out = [];
+  for (const bt of battles) {
+    if (bt.done || Date.now() < bt.end) continue;
+    let m;
+    try { m = await api(env, `/channels/${BATTLE_CH}/messages/${bt.id}`); }
+    catch (e) { if (/404/.test(String(e))) { bt.done = true; } continue; }
+    const res = m.poll && m.poll.results;
+    if (!res || !res.is_finalized) {
+      if (Date.now() > bt.end + 15 * 60e3) { try { await api(env, `/channels/${BATTLE_CH}/polls/${bt.id}/expire`, "POST"); } catch (_) {} }
+      continue;
+    }
+    const cnt = id => ((res.answer_counts || []).find(x => x.id === id) || {}).count || 0;
+    const ca = cnt(1), cb = cnt(2);
+    const tie = ca === cb, w = ca > cb ? bt.a : bt.b;
+    await api(env, `/channels/${BATTLE_CH}/messages`, "POST", {
+      content: tie
+        ? `||@everyone||\n## 🤝 BATTLE #${bt.n} — IT'S A TIE!\n**${bt.a.name}** ${ca} × ${cb} **${bt.b.name}**\n-# 🇧🇷 Empate na batalha #${bt.n}!`
+        : `||@everyone||\n## 🏆 BATTLE #${bt.n} — WINNER: ${w.name}\nCongrats <@${w.uid}>! **${bt.a.name}** ${ca} × ${cb} **${bt.b.name}** · **+${PTS.win} 💠**\n-# 🇧🇷 Vencedor da batalha #${bt.n}: **${w.name}**! Parabéns!`,
+      allowed_mentions: { parse: ["everyone"], users: tie ? [] : [w.uid] }, flags: SILENT,
+      message_reference: { message_id: bt.id, fail_if_not_exists: false }
+    });
+    if (!tie) await addPts(env, w.uid, PTS.win);
+    bt.done = true; out.push(bt.n);
+  }
+  await putJ(env, "mm_battles", battles);
+  return { ok: true, announced: out };
+}
+
+/* ---------- bump: pontos para quem bumpa + lembrete no privado da staff ---------- */
+// Lê as últimas mensagens do canal de bump (KV "mm_bump_ch"); cada "Bump done" do DISBOARD dá pontos a quem usou /bump.
+// Quando o cooldown de 2h acaba, manda DM para ADMs e Moderadores (uma vez por ciclo).
+export async function bumpTick(env) {
+  const ch = await env.TT_KV.get("mm_bump_ch");
+  if (!ch) return { bump: "no channel" };
+  const msgs = await api(env, `/channels/${ch}/messages?limit=30`);
+  const done = (await getJ(env, "mm_bumps", [])).slice(-200);
+  let last = +(await env.TT_KV.get("mm_last_bump") || 0), lastId = await env.TT_KV.get("mm_last_bump_id");
+  const awarded = [];
+  for (const m of msgs.slice().reverse()) {
+    if (!m.author || m.author.id !== DISBOARD) continue;
+    const txt = JSON.stringify(m.embeds || []);
+    if (!/Bump done|Bump efetuado|bumped/i.test(txt)) continue;
+    const t = Date.parse(m.timestamp);
+    if (t > last) { last = t; lastId = m.id; }
+    if (done.includes(m.id)) continue;
+    done.push(m.id);
+    const uid = (m.interaction_metadata && m.interaction_metadata.user && m.interaction_metadata.user.id) || (m.interaction && m.interaction.user && m.interaction.user.id);
+    if (!uid) continue;
+    const total = await addPts(env, uid, PTS.bump);
+    awarded.push(uid);
+    try { await api(env, `/channels/${ch}/messages`, "POST", { content: `💠 Thanks for bumping, <@${uid}>! **+${PTS.bump}** points (total **${total}**). Next bump in 2h.\n-# 🇧🇷 Valeu pelo bump! Use \`/points\` para ver seus pontos.`,
+      allowed_mentions: { parse: [] }, message_reference: { message_id: m.id, fail_if_not_exists: false } }); } catch (_) {}
+  }
+  await putJ(env, "mm_bumps", done);
+  if (last) { await env.TT_KV.put("mm_last_bump", String(last)); if (lastId) await env.TT_KV.put("mm_last_bump_id", lastId); }
+
+  // lembrete: 2h depois do último bump, uma vez por ciclo
+  let dm = 0;
+  const cycle = lastId || "none";
+  if ((!last || Date.now() - last >= 2 * 3600e3) && (await env.TT_KV.get("mm_reminded")) !== cycle) {
+    const roles = await api(env, `/guilds/${GUILD}/roles`);
+    const staff = roles.filter(r => /ADM|Moderador/i.test(r.name)).map(r => r.id);
+    const members = await api(env, `/guilds/${GUILD}/members?limit=1000`);
+    for (const mem of members) {
+      if (mem.user.bot || !mem.roles.some(r => staff.includes(r))) continue;
+      try {
+        const dmc = await api(env, "/users/@me/channels", "POST", { recipient_id: mem.user.id });
+        await api(env, `/channels/${dmc.id}/messages`, "POST", {
+          content: `⏰ **Bump liberado!** Vai no <#${ch}> e manda \`/bump\` para o DISBOARD divulgar o servidor. Quem bumpa ganha **+${PTS.bump} 💠**.\n-# Bump is ready — type /bump in <#${ch}>.` });
+        dm++;
+      } catch (_) {}
+    }
+    await env.TT_KV.put("mm_reminded", cycle);
+  }
+  return { bump: "ok", awarded, dm };
+}

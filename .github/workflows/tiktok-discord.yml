@@ -1,5 +1,5 @@
 name: TikTok → Discord
-# A cada 10 min pergunta ao site se saiu vídeo novo no TikTok; se saiu, o site avisa no #new-videos.
+# A cada 10 min: avisa vídeo novo do TikTok no #new-videos e anuncia vencedores das batalhas (Mr Mind).
 on:
   schedule:
     - cron: "*/10 * * * *"
@@ -10,4 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: curl -fsS --max-time 60 https://devoe.com.br/api/tt-notify || true
+      - run: |
+          curl -fsS --max-time 60 https://devoe.com.br/api/tt-notify || true
+          curl -fsS --max-time 60 https://devoe.com.br/api/mm || true

@@ -1,0 +1,10 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Master Mind · setup</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0A0A0A;color:#F5F5F5;font:16px system-ui,sans-serif}
+.c{max-width:420px;padding:28px;border:1px solid #D9A90055;border-radius:16px;text-align:center}h1{color:#D9A900;font-size:22px;margin:0 0 10px}
+#s{color:#cfcfcf;white-space:pre-wrap}</style></head><body><div class="c"><h1>✦ Master Mind</h1><div id="s">Conectando…</div></div>
+<script>
+(async()=>{const s=document.getElementById('s');const t=decodeURIComponent(location.hash.slice(1));history.replaceState(null,'',location.pathname);
+try{const r=await fetch('/api/mm-setup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(t?{token:t}:{})});const d=await r.json();
+s.textContent=d.ok?'✅ Master Mind conectado.'+(d.panel?' Painel publicado no #edit-battles.':''):'❌ '+(d.why||'erro');}catch(e){s.textContent='❌ '+e}})();
+</script></body></html>
