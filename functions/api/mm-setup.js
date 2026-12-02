@@ -1,6 +1,6 @@
 // POST /api/mm-setup {token}  → guarda o token do Master Mind no KV.
 // Só aceita um token que o próprio Discord confirma ser do bot Master Mind (APP_ID). Depois posta o painel uma vez.
-import { APP_ID, GUILD, BATTLE_CH, COMMANDS, api, panel } from "../_mm.js";
+import { APP_ID, GUILD, BATTLE_CH, COMMANDS, api, panel, setupLevelRoles } from "../_mm.js";
 
 const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: {
   "content-type": "application/json", "cache-control": "no-store", "access-control-allow-origin": "*" } });
@@ -16,6 +16,9 @@ export async function onRequestPost(ctx) {
   }
   if (!(await env.TT_KV.get("mm_token"))) return json({ ok: false, why: "sem token" }, 400);
   try { await api(env, `/applications/${APP_ID}/guilds/${GUILD}/commands`, "PUT", COMMANDS); } catch (_) {}
+  if (b.roles && !(await env.TT_KV.get("mm_level_roles"))) {      // uma vez só
+    try { return json({ ok: true, roles: await setupLevelRoles(env) }); } catch (e) { return json({ ok: false, why: String(e.message || e).slice(0, 300) }); }
+  }
   let posted = null;
   if (!(await env.TT_KV.get("mm_panel"))) {
     try { const m = await api(env, `/channels/${BATTLE_CH}/messages`, "POST", panel()); await env.TT_KV.put("mm_panel", m.id); posted = m.id; }

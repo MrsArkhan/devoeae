@@ -275,3 +275,42 @@ export async function bumpTick(env) {
   }
   return { bump: "ok", awarded, dm };
 }
+
+/* ---------- cargos de nível (recompensas do Koya) ---------- */
+// Cria os cargos uma vez (se já existir com o mesmo nome, só reaproveita) e o chat/call exclusivos do nível 35+.
+export const LEVEL_ROLES = [
+  { lvl: 5,  name: "🥉 Rookie · Lv 5",      color: 0xC08A5B, hoist: false, perms: 0n },
+  { lvl: 10, name: "🥈 Regular · Lv 10",    color: 0xC0C7D0, hoist: false, perms: (1n << 18n) | (1n << 37n) },  // emojis e figurinhas externos
+  { lvl: 20, name: "🥇 Veteran · Lv 20",    color: 0xD9A900, hoist: true,  perms: (1n << 18n) | (1n << 37n) },
+  { lvl: 35, name: "💠 Legend · Lv 35",     color: 0x5FD3E6, hoist: true,  perms: (1n << 18n) | (1n << 37n) },
+  { lvl: 50, name: "👑 Mastermind · Lv 50", color: 0xFFE38A, hoist: true,  perms: (1n << 18n) | (1n << 37n) }
+];
+export async function setupLevelRoles(env) {
+  const roles = await api(env, `/guilds/${GUILD}/roles`);
+  const out = {};
+  for (const r of LEVEL_ROLES) {
+    let ex = roles.find(x => x.name === r.name);
+    if (!ex) ex = await api(env, `/guilds/${GUILD}/roles`, "POST", { name: r.name, color: r.color, hoist: r.hoist, mentionable: false, permissions: String(r.perms) });
+    out[r.lvl] = ex.id;
+  }
+  // posição: logo abaixo do "Server Booster" (para a cor aparecer por cima dos cargos comuns)
+  const all = await api(env, `/guilds/${GUILD}/roles`);
+  const anchor = all.find(x => /Server Booster/i.test(x.name));
+  if (anchor) {
+    const ids = LEVEL_ROLES.map(r => out[r.lvl]).reverse();       // maior nível mais alto
+    const base = anchor.position;                                  // ficam logo abaixo do booster
+    const pos = ids.map((id, i) => ({ id, position: Math.max(1, base - 1 - i) }));
+    try { await api(env, `/guilds/${GUILD}/roles`, "PATCH", pos); } catch (_) {}
+  }
+  // chat + call exclusivos para Legend (35) e Mastermind (50)
+  const chans = await api(env, `/guilds/${GUILD}/channels`);
+  if (!chans.some(c => /legends/.test(c.name))) {
+    const cat = chans.find(c => c.type === 4 && /General/i.test(c.name));
+    const ow = [{ id: GUILD, type: 0, deny: String(1n << 10n), allow: "0" },
+      ...[35, 50].map(l => ({ id: out[l], type: 0, allow: String((1n << 10n) | (1n << 11n) | (1n << 20n) | (1n << 21n)), deny: "0" }))];
+    await api(env, `/guilds/${GUILD}/channels`, "POST", { name: "💠・legends", type: 0, parent_id: cat && cat.id, permission_overwrites: ow, topic: "Level 35+ only · Só para nível 35 ou mais" });
+    await api(env, `/guilds/${GUILD}/channels`, "POST", { name: "💠・Legends Lounge", type: 2, parent_id: cat && cat.id, permission_overwrites: ow });
+  }
+  await env.TT_KV.put("mm_level_roles", JSON.stringify(out));
+  return out;
+}
