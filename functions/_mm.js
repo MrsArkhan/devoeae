@@ -223,8 +223,15 @@ export async function tick(env) {
 // Lê as últimas mensagens do canal de bump (KV "mm_bump_ch"); cada "Bump done" do DISBOARD dá pontos a quem usou /bump.
 // Quando o cooldown de 2h acaba, manda DM para ADMs e Moderadores (uma vez por ciclo).
 export async function bumpTick(env) {
-  const ch = await env.TT_KV.get("mm_bump_ch");
-  if (!ch) return { bump: "no channel" };
+  let ch = await env.TT_KV.get("mm_bump_ch");
+  if (!ch) {                                   // descobre sozinho o canal onde o DISBOARD responde aos /bump
+    const chans = (await api(env, `/guilds/${GUILD}/channels`)).filter(c => c.type === 0);
+    for (const c of chans) {
+      try { const ms = await api(env, `/channels/${c.id}/messages?limit=50`); if (ms.some(m => m.author && m.author.id === DISBOARD)) { ch = c.id; break; } } catch (_) {}
+    }
+    if (!ch) return { bump: "no channel" };
+    await env.TT_KV.put("mm_bump_ch", ch);
+  }
   const msgs = await api(env, `/channels/${ch}/messages?limit=30`);
   const done = (await getJ(env, "mm_bumps", [])).slice(-200);
   let last = +(await env.TT_KV.get("mm_last_bump") || 0), lastId = await env.TT_KV.get("mm_last_bump_id");
