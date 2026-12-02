@@ -285,7 +285,7 @@ export const LEVEL_ROLES = [
   { lvl: 35, name: "💠 Legend · Lv 35",     color: 0x5FD3E6, hoist: true,  perms: (1n << 18n) | (1n << 37n) },
   { lvl: 50, name: "👑 Mastermind · Lv 50", color: 0xFFE38A, hoist: true,  perms: (1n << 18n) | (1n << 37n) }
 ];
-export async function setupLevelRoles(env) {
+export async function setupLevelRoles(env, onlyPos = false) {
   const roles = await api(env, `/guilds/${GUILD}/roles`);
   const out = {};
   for (const r of LEVEL_ROLES) {
@@ -293,9 +293,9 @@ export async function setupLevelRoles(env) {
     if (!ex) ex = await api(env, `/guilds/${GUILD}/roles`, "POST", { name: r.name, color: r.color, hoist: r.hoist, mentionable: false, permissions: String(r.perms) });
     out[r.lvl] = ex.id;
   }
-  // posição: logo abaixo do "Server Booster" (para a cor aparecer por cima dos cargos comuns)
+  // posição: logo abaixo do cargo do Koya (bot só consegue dar cargos que estão abaixo do dele)
   const all = await api(env, `/guilds/${GUILD}/roles`);
-  const anchor = all.find(x => /Server Booster/i.test(x.name));
+  const anchor = all.find(x => x.managed && x.tags && x.tags.bot_id && /^Koya$/i.test(x.name)) || all.find(x => /Server Booster/i.test(x.name));   // abaixo do Koya, para ele conseguir dar os cargos
   if (anchor) {
     const ids = LEVEL_ROLES.map(r => out[r.lvl]).reverse();       // maior nível mais alto
     const base = anchor.position;                                  // ficam logo abaixo do booster
@@ -304,6 +304,7 @@ export async function setupLevelRoles(env) {
   }
   // chat + call exclusivos para Legend (35) e Mastermind (50)
   const chans = await api(env, `/guilds/${GUILD}/channels`);
+  if (onlyPos) return out;
   if (!chans.some(c => /legends/.test(c.name))) {
     const cat = chans.find(c => c.type === 4 && /General/i.test(c.name));
     const ow = [{ id: GUILD, type: 0, deny: String(1n << 10n), allow: "0" },

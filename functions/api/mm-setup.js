@@ -16,6 +16,7 @@ export async function onRequestPost(ctx) {
   }
   if (!(await env.TT_KV.get("mm_token"))) return json({ ok: false, why: "sem token" }, 400);
   try { await api(env, `/applications/${APP_ID}/guilds/${GUILD}/commands`, "PUT", COMMANDS); } catch (_) {}
+  if (b.reposition) { try { return json({ ok: true, roles: await setupLevelRoles(env, true) }); } catch (e) { return json({ ok: false, why: String(e.message || e).slice(0, 300) }); } }
   if (b.roles && !(await env.TT_KV.get("mm_level_roles"))) {      // uma vez só
     try { return json({ ok: true, roles: await setupLevelRoles(env) }); } catch (e) { return json({ ok: false, why: String(e.message || e).slice(0, 300) }); }
   }
