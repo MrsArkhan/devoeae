@@ -58,10 +58,10 @@ export function panel() {
         "**1v1 edit battles — the community picks the winner.**\n" +
         "**1 ・** Tap **Join a battle** and send your edit link + editor name.\n" +
         "**2 ・** As soon as another editor joins, the battle goes live here with a poll.\n" +
-        "**3 ・** Everyone votes for 24h. Most votes wins. 🏆\n" +
+        "**3 ・** Everyone votes for " + VOTE_H + "h. Most votes wins. 🏆\n" +
         "💠 Join **+" + PTS.battle + "** points · Win **+" + PTS.win + "** points\n\n" +
         "-# 🇧🇷 Clique em **Entrar na batalha**, mande o link da sua edit e seu nome de editor. " +
-        "Quando outro editor entrar, a batalha começa aqui com enquete de 24h. Quem tiver mais votos vence.",
+        "Quando outro editor entrar, a batalha começa aqui com enquete de " + VOTE_H + "h. Quem tiver mais votos vence.",
       footer: { text: "Master Mind · DEVOE" }
     }],
     components: [{ type: 1, components: [
@@ -103,28 +103,39 @@ export const COMMANDS = [
 const HOW = "-# 💠 Bump the server **+" + PTS.bump + "** · Join a battle **+" + PTS.battle + "** · Win a battle **+" + PTS.win + "**";
 
 /* ---------- começar uma batalha ---------- */
+export const VOTE_H = 12;            // horas de votação de cada batalha
+const post = (env, body) => api(env, `/channels/${BATTLE_CH}/messages`, "POST", body);
+
+/* painel sempre por último no canal: apaga o antigo e posta de novo embaixo */
+export async function repostPanel(env) {
+  const old = await env.TT_KV.get("mm_panel");
+  if (old) { try { await api(env, `/channels/${BATTLE_CH}/messages/${old}`, "DELETE"); } catch (_) {} }
+  const m = await post(env, panel());
+  await env.TT_KV.put("mm_panel", m.id);
+}
+
 async function startBattle(env, a, b) {
   const n = +(await env.TT_KV.get("mm_count") || 0) + 1;
   await env.TT_KV.put("mm_count", String(n));
-  const msg = await api(env, `/channels/${BATTLE_CH}/messages`, "POST", {
-    content:
-      `||@everyone||\n## ⚔️ BATTLE #${n} — ${a.name} vs ${b.name}\n` +
-      `🅰️ **${a.name}** (<@${a.uid}>)\n${a.link}\n` +
-      `🅱️ **${b.name}** (<@${b.uid}>)\n${b.link}\n` +
-      `-# Watch both edits and vote below · 24h · most votes wins 🏆\n` +
-      `-# 🇧🇷 Assista as duas edits e vote na enquete. Quem tiver mais votos vence.`,
-    allowed_mentions: { parse: ["everyone"], users: [a.uid, b.uid] }, flags: SILENT,
-    poll: {
-      question: { text: "Who wins? · Quem vence?" },
+  const end = Date.now() + VOTE_H * 3600e3, ts = Math.floor(end / 1000);
+  // 1) título  2) edit A com o nome em cima  3) edit B com o nome em cima  4) enquete — cada vídeo fica logo abaixo do nome
+  await post(env, { content: `||@everyone||\n## ⚔️ BATTLE #${n}\n**${a.name}** vs **${b.name}** · ⏳ voting ends <t:${ts}:R>\n-# 🇧🇷 A votação fecha <t:${ts}:R>`,
+    allowed_mentions: { parse: ["everyone"] }, flags: SILENT });
+  for (const [tag, e] of [["🅰️", a], ["🅱️", b]])
+    await post(env, { content: `### ${tag} ${e.name}\n-# by <@${e.uid}>\n${e.link}`, allowed_mentions: { users: [e.uid] }, flags: SILENT });
+  const msg = await post(env, {
+    content: `🗳️ **Vote for the best edit · Vote na melhor edit** — ends <t:${ts}:R>`,
+    allowed_mentions: { parse: [] }, flags: SILENT,
+    poll: { question: { text: "Who wins? · Quem vence?" },
       answers: [{ poll_media: { text: a.name.slice(0, 55), emoji: { name: "🅰️" } } },
                 { poll_media: { text: b.name.slice(0, 55), emoji: { name: "🅱️" } } }],
-      duration: 24, allow_multiselect: false
-    }
+      duration: VOTE_H, allow_multiselect: false }
   });
   const battles = await getJ(env, "mm_battles", []);
-  battles.push({ n, id: msg.id, a, b, end: Date.now() + 24 * 3600e3, done: false });
+  battles.push({ n, id: msg.id, a, b, end, done: false });
   await putJ(env, "mm_battles", battles.slice(-50));
   await addPts(env, a.uid, PTS.battle); await addPts(env, b.uid, PTS.battle);
+  try { await repostPanel(env); } catch (_) {}   // botão de entrar volta a ficar embaixo
   return n;
 }
 
@@ -214,6 +225,11 @@ export async function tick(env) {
     });
     if (!tie) await addPts(env, w.uid, PTS.win);
     bt.done = true; out.push(bt.n);
+  }
+  if (out.length) {               // batalha acabou: começa a próxima da fila, ou deixa o painel novo embaixo
+    const q = await getJ(env, "mm_queue", []);
+    if (q.length >= 2) { const [a, b] = q.splice(0, 2); await putJ(env, "mm_queue", q); await startBattle(env, a, b); }
+    else { try { await repostPanel(env); } catch (_) {} }
   }
   if (out.length || battles.some(b => b.done && !b._saved)) { battles.forEach(b => { if (b.done) b._saved = true; }); await putJ(env, "mm_battles", battles); }
   return { ok: true, announced: out };
