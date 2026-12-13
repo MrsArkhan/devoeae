@@ -331,3 +331,71 @@ export async function setupLevelRoles(env, onlyPos = false) {
   await env.TT_KV.put("mm_level_roles", JSON.stringify(out));
   return out;
 }
+
+/* ---------- SERVER STATS: contador de membros num canal de voz trancado ---------- */
+const STATS_PREFIX = "♡・Membros";
+export async function statsTick(env) {
+  const chans = await api(env, `/guilds/${GUILD}/channels`);
+  const vc = chans.find(c => c.type === 2 && c.name.startsWith(STATS_PREFIX));
+  if (!vc) return { stats: "sem canal" };
+  const g = await api(env, `/guilds/${GUILD}?with_counts=true`);
+  const name = `${STATS_PREFIX} : ${g.approximate_member_count}`;
+  if (vc.name !== name) await api(env, `/channels/${vc.id}`, "PATCH", { name });
+  return { stats: name };
+}
+
+/* ---------- arrumação única do servidor (estilo Lofix) — roda uma vez (mm_layout_v1) ---------- */
+export async function layoutOnce(env) {
+  if (await env.TT_KV.get("mm_layout_v1")) return { layout: "já feito" };
+  const ch = await api(env, `/guilds/${GUILD}/channels`);
+  const cats = ch.filter(c => c.type === 4).sort((a, b) => a.position - b.position);
+  const cat = re => cats.find(c => re.test(c.name));
+  const kids = id => ch.filter(c => c.parent_id === id);
+  const find = (re, type) => ch.find(c => re.test(c.name) && (type === undefined || c.type === type));
+  const log = [];
+
+  const stats = cat(/SERVER STATS/i), info = cat(/server info/i), verifyCat = cat(/^\W*\|?\s*verify$/i),
+        voice = cat(/voice channels/i);
+  if (!stats || !info || !voice) throw new Error("categorias não encontradas");
+
+  // 1) nomes no estilo Lofix
+  const ren = async (c, name) => { if (c && c.name !== name) { await api(env, `/channels/${c.id}`, "PATCH", { name }); log.push(name); } };
+  await ren(info, "SERVER INFO");
+  await ren(voice, "VOICE CHANNELS");
+  await ren(find(/Call 01/, 2), "📞・Voice Call #1");
+  await ren(find(/Call 02/, 2), "📞・Voice Call #2");
+  await ren(find(/・Gaming$/, 2), "🎮・Gaming Zone");
+  await ren(find(/・Editing$/, 2), "✇・Editing Zone #1");
+  await ren(find(/Watching/, 2), "🎥・Movie Zone");
+
+  // 2) canais novos: Editing Zone #2 (voz) e giveaway (só leitura)
+  const vOw = voice.permission_overwrites || [];
+  let ez2 = find(/Editing Zone #2/, 2);
+  if (!ez2) { ez2 = await api(env, `/guilds/${GUILD}/channels`, "POST", { name: "✇・Editing Zone #2", type: 2, parent_id: voice.id, permission_overwrites: vOw }); log.push("+ Editing Zone #2"); }
+  let gw = find(/giveaway/, 0);
+  if (!gw) {
+    const ow = (info.permission_overwrites || []).filter(o => o.id !== GUILD);
+    const ev = (info.permission_overwrites || []).find(o => o.id === GUILD) || { id: GUILD, type: 0, allow: "0", deny: "0" };
+    ow.push({ ...ev, deny: String(BigInt(ev.deny) | 2048n) });          // @everyone não envia mensagem
+    gw = await api(env, `/guilds/${GUILD}/channels`, "POST", { name: "🎁・giveaway", type: 0, parent_id: info.id, permission_overwrites: ow });
+    log.push("+ giveaway");
+  }
+
+  // 3) SERVER INFO: verify, announcements, welcome, rules, partnerships, giveaway
+  const order = [find(/creator-verify/), find(/announcements/), find(/welcome/, 0), find(/・rules/), find(/partnerships/), gw].filter(Boolean);
+  const pos = order.map((c, i) => ({ id: c.id, position: i, parent_id: info.id }));
+  // voz: Staff, Voice Call #1, #2, Editing Zone #1, #2, Gaming, Movie
+  const vorder = [find(/Staff/, 2), find(/Call 01|Voice Call #1/, 2), find(/Call 02|Voice Call #2/, 2), find(/・Editing$|Editing Zone #1/, 2), ez2, find(/Gaming/, 2), find(/Watching|Movie Zone/, 2)].filter(Boolean);
+  vorder.forEach((c, i) => pos.push({ id: c.id, position: i, parent_id: voice.id }));
+  // categorias: SERVER STATS no topo, SERVER INFO logo abaixo, o resto na ordem atual
+  const rest = cats.filter(c => ![stats.id, info.id, verifyCat && verifyCat.id].includes(c.id));
+  [stats, info, ...rest].forEach((c, i) => pos.push({ id: c.id, position: i }));
+  await api(env, `/guilds/${GUILD}/channels`, "PATCH", pos);
+  log.push("posições");
+
+  // 4) categoria "Verify" ficou vazia → some
+  if (verifyCat && !kids(verifyCat.id).some(c => !order.includes(c))) { await api(env, `/channels/${verifyCat.id}`, "DELETE"); log.push("- Verify (vazia)"); }
+
+  await env.TT_KV.put("mm_layout_v1", new Date().toISOString());
+  return { layout: log };
+}

@@ -1,6 +1,6 @@
 // POST /api/mm   → Interactions Endpoint do Master Mind (botões e formulário das batalhas)
 // GET  /api/mm   → checagem periódica (GitHub Actions): anuncia vencedores das batalhas encerradas
-import { verify, handle, tick, bumpTick } from "../_mm.js";
+import { verify, handle, tick, bumpTick, statsTick, layoutOnce } from "../_mm.js";
 
 export async function onRequestPost(ctx) {
   const body = await ctx.request.text();
@@ -12,5 +12,7 @@ export async function onRequestGet(ctx) {
   const r = {};
   try { Object.assign(r, await tick(ctx.env)); } catch (e) { r.battles = String(e.message || e).slice(0, 300); }
   try { Object.assign(r, await bumpTick(ctx.env)); } catch (e) { r.bump = String(e.message || e).slice(0, 300); }
+  try { Object.assign(r, await layoutOnce(ctx.env)); } catch (e) { r.layout = String(e.message || e).slice(0, 300); }
+  try { Object.assign(r, await statsTick(ctx.env)); } catch (e) { r.stats = String(e.message || e).slice(0, 300); }
   return new Response(JSON.stringify(r), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }
