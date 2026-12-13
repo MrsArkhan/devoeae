@@ -666,14 +666,15 @@ export async function onboardV6(env) {
   // 3) onboarding: tira o support dos canais padrão e adiciona a pergunta
   const ob = await api(env, `/guilds/${GUILD}/onboarding`);
   const Q = "Você tem redes sociais? · Do you create content?";
-  const prompts = (ob.prompts || []).map(p => ({ ...p }));
+  const ids = new Set(ch.map(c => c.id));                                   // tira canais que não existem mais (ex.: plugins)
+  const prompts = (ob.prompts || []).map(p => ({ ...p, options: p.options.map(o => ({ ...o, channel_ids: (o.channel_ids || []).filter(id => ids.has(id)) })) }));
   if (!prompts.some(p => p.title === Q)) {
     prompts.unshift({ id: snow(1), type: 0, title: Q, single_select: true, required: false, in_onboarding: true, options: [
       { id: snow(2), title: "Sim, tenho YouTube/TikTok/Instagram", description: "Libera o suporte para parcerias", emoji: { name: "🎬" }, role_ids: [cr.id], channel_ids: [] },
       { id: snow(3), title: "Não, vim pra curtir a comunidade", description: "Chat, memes, calls e edits", emoji: { name: "🍿" }, role_ids: [], channel_ids: chat ? [chat.id] : [] }] });
   }
   await api(env, `/guilds/${GUILD}/onboarding`, "PUT", { prompts, enabled: ob.enabled, mode: ob.mode,
-    default_channel_ids: (ob.default_channel_ids || []).filter(id => id !== support.id) });
+    default_channel_ids: (ob.default_channel_ids || []).filter(id => id !== support.id && ids.has(id)) });
   log.push("onboarding");
 
   // 4) support: só 🤝 Creator, staff e bots veem
