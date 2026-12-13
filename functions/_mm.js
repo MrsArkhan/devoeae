@@ -333,13 +333,13 @@ export async function setupLevelRoles(env, onlyPos = false) {
 }
 
 /* ---------- SERVER STATS: contador de membros num canal de voz trancado ---------- */
-const STATS_PREFIX = "♡・Membros";
+const STATS_PREFIX = "Membros";
 export async function statsTick(env) {
   const chans = await api(env, `/guilds/${GUILD}/channels`);
-  const vc = chans.find(c => c.type === 2 && c.name.startsWith(STATS_PREFIX));
+  const vc = chans.find(c => c.type === 2 && /Membros :/.test(c.name));
   if (!vc) return { stats: "sem canal" };
   const g = await api(env, `/guilds/${GUILD}?with_counts=true`);
-  const name = `${STATS_PREFIX} : ${g.approximate_member_count}`;
+  const name = `・${STATS_PREFIX} : ${g.approximate_member_count}`;
   if (vc.name !== name) await api(env, `/channels/${vc.id}`, "PATCH", { name });
   return { stats: name };
 }
