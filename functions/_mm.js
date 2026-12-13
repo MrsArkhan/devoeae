@@ -592,3 +592,21 @@ export async function layoutV3(env) {
     throw e;
   }
 }
+
+/* ---------- nomes das categorias no estilo "emoji | Nome" ---------- */
+const CAT_NAMES = [[/SERVER INFO|Server Info/i, "📌 | Server Info"], [/IMPORTANT/i, "⭐ | Important"], [/SOCIALS/i, "🌐 | Socials"],
+  [/◈ GENERAL|\| General/i, "💬 | General"], [/◈ EDITING|\| Editing/i, "🎬 | Editing"], [/RESOURCES/i, "📦 | Resources"],
+  [/◈ VOICE|\| Voice/i, "🔊 | Voice Channels"], [/ARQUIVO/i, "🗄️ | Arquivo"]];
+export async function catNames(env) {
+  if (await env.TT_KV.get("mm_catnames_v1")) return {};
+  const cats = (await api(env, `/guilds/${GUILD}/channels`)).filter(c => c.type === 4);
+  const log = [];
+  try {
+    for (const [re, name] of CAT_NAMES) {
+      const c = cats.find(x => re.test(x.name));
+      if (c && c.name !== name) { await api(env, `/channels/${c.id}`, "PATCH", { name }); log.push(name); await new Promise(r => setTimeout(r, 400)); }
+    }
+  } catch (e) { if (/discord 429/.test(e.message)) return { cats: ["continua…", ...log] }; throw e; }
+  await env.TT_KV.put("mm_catnames_v1", "1");
+  return { cats: log };
+}
