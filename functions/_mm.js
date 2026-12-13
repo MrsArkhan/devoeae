@@ -195,7 +195,36 @@ export async function handle(env, it, ctx) {
     ctx.waitUntil(startBattle(env, opp, me).catch(e => env.TT_KV.put("mm_err", String(e).slice(0, 500))));
     return eph(`🔥 **Opponent found: ${opp.name}!** Your battle is going live in this channel now.\n-# 🇧🇷 Oponente encontrado! A batalha está começando aqui.`);
   }
+  if (it.type === 3 && cid === "mm_callstaff") return j(callModal());
+  if (it.type === 5 && cid === "mm_callstaff_m") {
+    const key = "mm_cs_" + user.id;
+    if (await env.TT_KV.get(key)) return eph("⏳ A staff já foi avisada há pouco. Aguarde uma resposta.\n-# Staff was already notified — please wait.");
+    let why = "";
+    for (const row of it.data.components || []) for (const c of row.components || []) if (c.custom_id === "why") why = (c.value || "").trim();
+    await env.TT_KV.put(key, "1", { expirationTtl: 900 });                 // 1 aviso a cada 15 min por pessoa
+    ctx.waitUntil(notifyStaff(env, user, why).catch(() => {}));
+    return eph("🔔 **A staff foi avisada!** Alguém vai te chamar em breve.\n-# Staff notified — someone will reach out soon.");
+  }
   return eph("Unknown action.");
+}
+
+function callModal() {
+  return { type: 9, data: { custom_id: "mm_callstaff_m", title: "Falar com a staff · Contact staff", components: [
+    { type: 1, components: [{ type: 4, custom_id: "why", label: "O que você precisa? · What do you need?", style: 2, min_length: 3, max_length: 300, required: true,
+      placeholder: "Ex.: quero entrar na call da staff / tenho uma dúvida sobre…" }] }] } };
+}
+
+async function staffMembers(env) {
+  const roles = await api(env, `/guilds/${GUILD}/roles`);
+  const staff = roles.filter(r => /ADM|Moderador/i.test(r.name)).map(r => r.id);
+  return (await api(env, `/guilds/${GUILD}/members?limit=1000`)).filter(m => !m.user.bot && m.roles.some(r => staff.includes(r)));
+}
+async function notifyStaff(env, user, why) {
+  const txt = `🔔 **<@${user.id}>** (${user.global_name || user.username}) quer falar com a staff.\n> ${why.replace(/\n/g, "\n> ")}\n-# Clique no nome pra mandar mensagem ou puxe a pessoa pra 🔒・Staff.`;
+  for (const m of await staffMembers(env)) {
+    try { const dm = await api(env, "/users/@me/channels", "POST", { recipient_id: m.user.id });
+      await api(env, `/channels/${dm.id}/messages`, "POST", { content: txt, allowed_mentions: { parse: [] } }); } catch (_) {}
+  }
 }
 
 /* ---------- checagem periódica: anuncia vencedores ---------- */
@@ -332,16 +361,29 @@ export async function setupLevelRoles(env, onlyPos = false) {
   return out;
 }
 
-/* ---------- SERVER STATS: contador de membros num canal de voz trancado ---------- */
-const STATS_PREFIX = "Membros";
+/* ---------- SERVER STATS: 4 canais de voz trancados (total, membros, bots, meta) ---------- */
+const STATS = [["all", /^All Members:/, n => `All Members: ${n.all}`], ["hum", /^Members:/, n => `Members: ${n.hum}`],
+               ["bot", /^Bots:/, n => `Bots: ${n.bot}`], ["goal", /^Goal:/, n => `Goal: ${n.goal}`]];
 export async function statsTick(env) {
   const chans = await api(env, `/guilds/${GUILD}/channels`);
-  const vc = chans.find(c => c.type === 2 && /Membros :/.test(c.name));
-  if (!vc) return { stats: "sem canal" };
-  const g = await api(env, `/guilds/${GUILD}?with_counts=true`);
-  const name = `・${STATS_PREFIX} : ${g.approximate_member_count}`;
-  if (vc.name !== name) await api(env, `/channels/${vc.id}`, "PATCH", { name });
-  return { stats: name };
+  const cat = chans.find(c => c.type === 4 && /SERVER STATS/i.test(c.name));
+  if (!cat) return { stats: "sem categoria" };
+  const mem = await api(env, `/guilds/${GUILD}/members?limit=1000`);
+  const bot = mem.filter(m => m.user.bot).length, all = mem.length;
+  const goal = all < 1000 ? Math.ceil((all + 1) / 250) * 250 : Math.ceil((all + 1) / 1000) * 1000;
+  const n = { all, hum: all - bot, bot, goal };
+  const vcs = chans.filter(c => c.type === 2 && c.parent_id === cat.id);
+  const old = vcs.find(c => /Membros :/.test(c.name));                    // canal antigo vira o "All Members"
+  const ow = (old || vcs[0] || {}).permission_overwrites || [{ id: GUILD, type: 0, allow: "0", deny: String(1n << 20n) }];
+  const out = [];
+  for (const [key, re, fmt] of STATS) {
+    const name = fmt(n);
+    let c = vcs.find(x => re.test(x.name)) || (key === "all" ? old : null);
+    if (!c) c = await api(env, `/guilds/${GUILD}/channels`, "POST", { name, type: 2, parent_id: cat.id, permission_overwrites: ow, position: STATS.findIndex(x => x[0] === key) });
+    else if (c.name !== name) await api(env, `/channels/${c.id}`, "PATCH", { name });
+    out.push(name);
+  }
+  return { stats: out };
 }
 
 /* ---------- arrumação única do servidor (estilo Lofix) — roda uma vez (mm_layout_v1) ---------- */
@@ -400,4 +442,94 @@ export async function layoutOnce(env) {
 
   await env.TT_KV.put("mm_layout_v1", new Date().toISOString());
   return { layout: log };
+}
+
+/* ---------- arrumação v2: servidor clean com identidade DEVOE ---------- */
+// Nada é excluído: o que sobra vai pra 🗄️ ARQUIVO (escondida). Só categorias que ficaram vazias somem.
+// Resumível: faz no máximo ~38 chamadas por execução e continua na próxima checagem (a cada 10 min).
+const B = { VIEW: 1024n, SEND: 2048n, CONNECT: 1n << 20n };
+export async function layoutV2(env) {
+  if (await env.TT_KV.get("mm_layout_v2")) return { layout2: "já feito" };
+  let budget = 30; const log = [];
+  const call = async (...a) => { if (budget-- <= 0) throw new Error("BUDGET"); return api(env, ...a); };
+  try {
+    const ch = await call(`/guilds/${GUILD}/channels`);
+    const C = re => ch.find(c => c.type === 4 && re.test(c.name));
+    const F = (re, t) => ch.find(c => c.type !== 4 && re.test(c.name) && (t === undefined || c.type === t));
+    const ren = async (c, name) => { if (c && c.name !== name) { await call(`/channels/${c.id}`, "PATCH", { name }); c.name = name; log.push(name); } };
+    const move = async (c, cat) => { if (c && cat && c.parent_id !== cat.id) { await call(`/guilds/${GUILD}/channels`, "PATCH", [{ id: c.id, parent_id: cat.id, lock_permissions: false }]); c.parent_id = cat.id; log.push("→ " + c.name); } };
+
+    const stats = C(/SERVER STATS/i), info = C(/SERVER INFO/i), comm = C(/General|COMMUNITY/i), edit = C(/\|\s*Editing|◈ EDITING/i),
+          voice = C(/VOICE/i), arch = C(/Important|ARQUIVO/i);
+    if (!stats || !info || !comm || !edit || !voice || !arch) throw new Error("categoria faltando");
+
+    // nomes com identidade
+    await ren(stats, "◈ SERVER STATS"); await ren(info, "◈ SERVER INFO"); await ren(comm, "◈ COMMUNITY");
+    await ren(edit, "◈ EDITING"); await ren(voice, "◈ VOICE"); await ren(arch, "🗄️ ARQUIVO");
+    await ren(F(/Voice Call #1|Lounge/, 2), "🔊・Lounge");
+    await ren(F(/Editing Zone #1|Edit Room/, 2), "🎬・Edit Room");
+    await ren(F(/Gaming Zone|Game Room/, 2), "🎮・Game Room");
+    await ren(F(/Movie Zone|Cinema/, 2), "🍿・Cinema");
+
+    // ARQUIVO privado
+    const archOw = [{ id: GUILD, type: 0, allow: "0", deny: String(B.VIEW) }];
+    const isArch = c => (c.permission_overwrites || []).length === 1 && c.permission_overwrites[0].id === GUILD && BigInt(c.permission_overwrites[0].deny) & B.VIEW;
+    if (!isArch(arch)) { await call(`/channels/${arch.id}`, "PATCH", { permission_overwrites: archOw }); arch.permission_overwrites = archOw; log.push("arquivo privado"); }
+
+    // quem fica: COMMUNITY e EDITING
+    const FA = re => ch.filter(c => c.type !== 4 && re.test(c.name));
+    for (const re of [/new-videos/, /legends/, /level-ups/, /・support/]) for (const c of FA(re)) await move(c, comm);
+    for (const re of [/useful-links/, /sfx-audio/]) for (const c of FA(re)) await move(c, edit);
+
+    // quem vai pro ARQUIVO (escondido, nada apagado)
+    const toArch = [/commands/, /・socials/, /・software/, /・fonts/, /・tutorials/, /・overlays/, /scenepacks/, /Voice Call #2/, /Editing Zone #2/,
+                    /after-effects/, /ae-projects/, /alight-motion/, /am-projects/, /capcut/, /song-requests/, /Music 1/, /Music 2/];
+    for (const c of toArch.flatMap(re => FA(re))) {
+      await move(c, arch);
+      if (!isArch(c)) { await call(`/channels/${c.id}`, "PATCH", { permission_overwrites: archOw }); c.permission_overwrites = archOw; }
+    }
+
+    // categorias que ficaram vazias
+    for (const re of [/Socials/i, /Resources/i, /Projects/i, /\|\s*Music/i]) {
+      const cat = C(re);
+      if (cat && !ch.some(c => c.parent_id === cat.id)) { await call(`/channels/${cat.id}`, "DELETE"); log.push("- " + cat.name); cat.gone = true; }
+    }
+
+    // ordem
+    const pos = [];
+    [stats, info, comm, edit, voice, arch].forEach((c, i) => pos.push({ id: c.id, position: i }));
+    const order = (list) => list.map(re => F(re)).filter(Boolean).forEach((c, i) => pos.push({ id: c.id, position: i }));
+    order([/global-chat/, /chat-br/, /・media/, /new-videos/, /level-ups/, /・support/, /legends/, /server-logs/]);
+    order([/your-edits/, /edit-battles/, /useful-links/, /sfx-audio/]);
+    order([/・Staff/, /Lounge/, /Edit Room/, /Game Room/, /Cinema/]);
+    await call(`/guilds/${GUILD}/channels`, "PATCH", pos);
+
+    // 🔒・Staff: todo mundo vê, só ADM/Moderador/🎙️ Staff Call entram
+    const roles = await call(`/guilds/${GUILD}/roles`);
+    let sc = roles.find(r => r.name === "🎙️ Staff Call");
+    if (!sc) { sc = await call(`/guilds/${GUILD}/roles`, "POST", { name: "🎙️ Staff Call", color: GOLD, hoist: false, mentionable: false, permissions: "0" }); log.push("+ cargo Staff Call"); }
+    const staffVc = F(/・Staff/, 2);
+    if (staffVc) {
+      const mods = roles.filter(r => /ADM|Moderador/i.test(r.name)).map(r => r.id);
+      const keep = (staffVc.permission_overwrites || []).filter(o => o.id !== GUILD && o.id !== sc.id && !mods.includes(o.id))
+        .map(o => ({ ...o, allow: String(BigInt(o.allow) & ~B.CONNECT) }));
+      const ow = [{ id: GUILD, type: 0, allow: String(B.VIEW), deny: String(B.CONNECT) },
+                  ...[sc.id, ...mods].map(id => ({ id, type: 0, allow: String(B.VIEW | B.CONNECT), deny: "0" })), ...keep];
+      await call(`/channels/${staffVc.id}`, "PATCH", { permission_overwrites: ow });
+      if (!(await env.TT_KV.get("mm_callpanel"))) {
+        const m = await call(`/channels/${staffVc.id}/messages`, "POST", {
+          content: "||@everyone||", allowed_mentions: { parse: ["everyone"] }, flags: SILENT,
+          embeds: [{ color: GOLD, title: "🔒 Call da Staff",
+            description: "Essa call é só da staff e de convidados.\n**Quer entrar ou precisa de ajuda?** Clique no botão e diga o motivo — a staff recebe o aviso na hora.\n\n-# 🇺🇸 Staff-only call. Need something? Tap the button and the staff gets notified." }],
+          components: [{ type: 1, components: [{ type: 2, style: 1, custom_id: "mm_callstaff", label: "Chamar a staff · Call staff", emoji: { name: "🔔" } }] }] });
+        await env.TT_KV.put("mm_callpanel", m.id);
+      }
+      log.push("staff ok");
+    }
+    await env.TT_KV.put("mm_layout_v2", new Date().toISOString());
+    return { layout2: log };
+  } catch (e) {
+    if (String(e.message) === "BUDGET") return { layout2: ["continua…", ...log] };
+    throw e;
+  }
 }
