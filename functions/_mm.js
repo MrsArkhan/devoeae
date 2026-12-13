@@ -638,3 +638,60 @@ export async function voiceV5(env) {
   await env.TT_KV.put("mm_voice_v5", "1");
   return { voice: log };
 }
+
+/* ---------- v6: pergunta no onboarding "tem redes sociais?" → cargo 🤝 Creator → vê o suporte de parcerias ---------- */
+const snow = (k = 0) => String(((BigInt(Date.now()) - 1420070400000n) << 22n) + BigInt(k));
+export async function onboardV6(env) {
+  if (await env.TT_KV.get("mm_onboard_v6")) return {};
+  const log = [];
+  const ch = await api(env, `/guilds/${GUILD}/channels`);
+  const roles = await api(env, `/guilds/${GUILD}/roles`);
+  const C = re => ch.find(c => c.type === 4 && re.test(c.name));
+  const F = re => ch.find(c => c.type !== 4 && re.test(c.name));
+  const support = F(/・support/), verify = F(/creator-verify/), chat = F(/global-chat/);
+  if (!support || !verify) throw new Error("canais faltando");
+
+  // 1) cargo
+  let cr = roles.find(r => r.name === "🤝 Creator");
+  if (!cr) { cr = await api(env, `/guilds/${GUILD}/roles`, "POST", { name: "🤝 Creator", color: 0xD9A900, hoist: false, mentionable: false, permissions: "0" }); log.push("+ cargo Creator"); }
+
+  // 2) categorias: ✅ | Verify (logo abaixo do stats) e 🎫 | Support (logo abaixo do Server Info)
+  const mkCat = async (name, re) => { let c = C(re); if (!c) { c = await api(env, `/guilds/${GUILD}/channels`, "POST", { name, type: 4 }); ch.push(c); log.push("+ " + name); } return c; };
+  const vCat = await mkCat("✅ | Verify", /\| Verify$/);
+  const sCat = await mkCat("🎫 | Support", /\| Support$/);
+  for (const [c, cat] of [[verify, vCat], [support, sCat]]) if (c.parent_id !== cat.id) {
+    await api(env, `/guilds/${GUILD}/channels`, "PATCH", [{ id: c.id, parent_id: cat.id, lock_permissions: false }]); c.parent_id = cat.id; log.push("→ " + c.name);
+  }
+
+  // 3) onboarding: tira o support dos canais padrão e adiciona a pergunta
+  const ob = await api(env, `/guilds/${GUILD}/onboarding`);
+  const Q = "Você tem redes sociais? · Do you create content?";
+  const prompts = (ob.prompts || []).map(p => ({ ...p }));
+  if (!prompts.some(p => p.title === Q)) {
+    prompts.unshift({ id: snow(1), type: 0, title: Q, single_select: true, required: false, in_onboarding: true, options: [
+      { id: snow(2), title: "Sim, tenho YouTube/TikTok/Instagram", description: "Libera o suporte para parcerias", emoji: { name: "🎬" }, role_ids: [cr.id], channel_ids: [] },
+      { id: snow(3), title: "Não, vim pra curtir a comunidade", description: "Chat, memes, calls e edits", emoji: { name: "🍿" }, role_ids: [], channel_ids: chat ? [chat.id] : [] }] });
+  }
+  await api(env, `/guilds/${GUILD}/onboarding`, "PUT", { prompts, enabled: ob.enabled, mode: ob.mode,
+    default_channel_ids: (ob.default_channel_ids || []).filter(id => id !== support.id) });
+  log.push("onboarding");
+
+  // 4) support: só 🤝 Creator, staff e bots veem
+  const mods = roles.filter(r => /ADM|Moderador/i.test(r.name)).map(r => r.id);
+  const bots = (await api(env, `/guilds/${GUILD}/members?limit=1000`)).filter(m => m.user.bot).map(m => m.user.id);
+  const V = 1024n | 2048n | 16384n | 65536n;                                 // ver, enviar, embed, histórico
+  const ow = [{ id: GUILD, type: 0, allow: "0", deny: "1024" },
+    ...[cr.id, ...mods].map(id => ({ id, type: 0, allow: String(V), deny: "0" })),
+    ...bots.map(id => ({ id, type: 1, allow: String(V), deny: "0" }))];
+  await api(env, `/channels/${support.id}`, "PATCH", { permission_overwrites: ow });
+  await api(env, `/channels/${sCat.id}`, "PATCH", { permission_overwrites: ow.filter(o => o.type === 0) });
+  log.push("support privado");
+
+  // 5) ordem: stats, verify, info, support, resto
+  const cats = ch.filter(c => c.type === 4).sort((a, b) => a.position - b.position);
+  const head = [C(/SERVER STATS/i), vCat, C(/Server Info/i), sCat].filter(Boolean);
+  const order = [...head, ...cats.filter(c => !head.includes(c))];
+  await api(env, `/guilds/${GUILD}/channels`, "PATCH", order.map((c, i) => ({ id: c.id, position: i })));
+  await env.TT_KV.put("mm_onboard_v6", "1");
+  return { onboard: log };
+}
