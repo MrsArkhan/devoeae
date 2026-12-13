@@ -546,3 +546,46 @@ export async function layoutV2(env) {
     throw e;
   }
 }
+
+/* ---------- arrumação v3: volta a separar em categorias (como antes), sem misturar ---------- */
+export async function layoutV3(env) {
+  if (await env.TT_KV.get("mm_layout_v3")) return { layout3: "já feito" };
+  let budget = 30; const log = [];
+  const call = async (...a) => { if (budget-- <= 0) throw new Error("BUDGET"); await new Promise(r => setTimeout(r, 350)); return api(env, ...a); };
+  try {
+    const ch = await call(`/guilds/${GUILD}/channels`);
+    const C = re => ch.find(c => c.type === 4 && re.test(c.name));
+    const FA = re => ch.filter(c => c.type !== 4 && re.test(c.name));
+    const ensure = async (name, re) => {
+      let c = C(re);
+      if (!c) { c = await call(`/guilds/${GUILD}/channels`, "POST", { name, type: 4 }); ch.push(c); log.push("+ " + name); }
+      else if (c.name !== name) { await call(`/channels/${c.id}`, "PATCH", { name }); c.name = name; log.push(name); }
+      return c;
+    };
+    const move = async (c, cat) => { if (c.parent_id !== cat.id) { await call(`/guilds/${GUILD}/channels`, "PATCH", [{ id: c.id, parent_id: cat.id, lock_permissions: false }]); c.parent_id = cat.id; log.push("→ " + c.name); } };
+
+    const stats = C(/SERVER STATS/i), info = C(/SERVER INFO/i), voice = C(/◈ VOICE/i), arch = C(/ARQUIVO/i);
+    const general = await ensure("◈ GENERAL", /COMMUNITY|◈ GENERAL/i);
+    const important = await ensure("◈ IMPORTANT", /◈ IMPORTANT/i);
+    const socials = await ensure("◈ SOCIALS", /◈ SOCIALS/i);
+    const editing = await ensure("◈ EDITING", /◈ EDITING/i);
+    const resources = await ensure("◈ RESOURCES", /◈ RESOURCES/i);
+
+    const plan = [[important, [/level-ups/, /・support/]], [socials, [/・socials/, /new-videos/, /legends/]],
+                  [general, [/global-chat/, /chat-br/, /・media/, /server-logs/]], [editing, [/your-edits/, /edit-battles/]],
+                  [resources, [/useful-links/, /sfx-audio/]]];
+    const pos = [];
+    for (const [cat, list] of plan) {
+      const chans = list.flatMap(re => FA(re)).filter(c => c.parent_id !== arch?.id || /socials/.test(c.name));
+      for (const c of chans) await move(c, cat);
+      chans.forEach((c, i) => pos.push({ id: c.id, position: i }));
+    }
+    [stats, info, important, socials, general, editing, resources, voice, arch].filter(Boolean).forEach((c, i) => pos.push({ id: c.id, position: i }));
+    await call(`/guilds/${GUILD}/channels`, "PATCH", pos);
+    await env.TT_KV.put("mm_layout_v3", new Date().toISOString());
+    return { layout3: log };
+  } catch (e) {
+    if (String(e.message) === "BUDGET" || /discord 429/.test(e.message)) return { layout3: ["continua…", ...log] };
+    throw e;
+  }
+}
