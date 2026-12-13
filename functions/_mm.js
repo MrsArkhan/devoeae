@@ -383,10 +383,12 @@ export async function layoutOnce(env) {
 
   // 3) SERVER INFO: verify, announcements, welcome, rules, partnerships, giveaway
   const order = [find(/creator-verify/), find(/announcements/), find(/welcome/, 0), find(/・rules/), find(/partnerships/), gw].filter(Boolean);
-  const pos = order.map((c, i) => ({ id: c.id, position: i, parent_id: info.id }));
+  // Discord só aceita mudar o parent de um canal por vez: move o verify sozinho antes
+  for (const c of order) if (c.parent_id !== info.id) { await api(env, `/guilds/${GUILD}/channels`, "PATCH", [{ id: c.id, parent_id: info.id, lock_permissions: false }]); c.parent_id = info.id; log.push("move " + c.name); }
+  const pos = order.map((c, i) => ({ id: c.id, position: i }));
   // voz: Staff, Voice Call #1, #2, Editing Zone #1, #2, Gaming, Movie
   const vorder = [find(/Staff/, 2), find(/Call 01|Voice Call #1/, 2), find(/Call 02|Voice Call #2/, 2), find(/・Editing$|Editing Zone #1/, 2), ez2, find(/Gaming/, 2), find(/Watching|Movie Zone/, 2)].filter(Boolean);
-  vorder.forEach((c, i) => pos.push({ id: c.id, position: i, parent_id: voice.id }));
+  vorder.forEach((c, i) => pos.push({ id: c.id, position: i }));
   // categorias: SERVER STATS no topo, SERVER INFO logo abaixo, o resto na ordem atual
   const rest = cats.filter(c => ![stats.id, info.id, verifyCat && verifyCat.id].includes(c.id));
   [stats, info, ...rest].forEach((c, i) => pos.push({ id: c.id, position: i }));
