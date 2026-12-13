@@ -610,3 +610,31 @@ export async function catNames(env) {
   await env.TT_KV.put("mm_catnames_v1", "1");
   return { cats: log };
 }
+
+/* ---------- canais de voz: meio termo com o Lofix (nomes "Zone" + limite de pessoas) ---------- */
+const VOICE_PLAN = [[/・Staff/, "🔒・Staff", 0], [/Lounge|Voice Call #1|Voice Call$/, "📞・Voice Call", 10],
+  [/Edit Room|Editing Zone #1/, "✇・Editing Zone #1", 10], [/Editing Zone #2/, "✇・Editing Zone #2", 10],
+  [/Game Room|Gaming Zone/, "🎮・Gaming Zone", 5], [/Cinema|Movie Zone/, "🎥・Movie Zone", 10]];
+export async function voiceV5(env) {
+  if (await env.TT_KV.get("mm_voice_v5")) return {};
+  const ch = await api(env, `/guilds/${GUILD}/channels`);
+  const voice = ch.find(c => c.type === 4 && /Voice/i.test(c.name));
+  if (!voice) return { voice: "sem categoria" };
+  const log = [], pos = [];
+  try {
+    for (const [re, name, limit] of VOICE_PLAN) {
+      const c = ch.find(x => x.type === 2 && re.test(x.name)); if (!c) continue;
+      if (c.parent_id !== voice.id) {                                   // Editing Zone #2 volta do arquivo, com as permissões da categoria
+        await api(env, `/guilds/${GUILD}/channels`, "PATCH", [{ id: c.id, parent_id: voice.id, lock_permissions: true }]); log.push("→ " + name);
+      }
+      const patch = {};
+      if (c.name !== name) patch.name = name;
+      if ((c.user_limit || 0) !== limit) patch.user_limit = limit;
+      if (Object.keys(patch).length) { await api(env, `/channels/${c.id}`, "PATCH", patch); log.push(name); await new Promise(r => setTimeout(r, 400)); }
+      pos.push({ id: c.id, position: pos.length });
+    }
+    await api(env, `/guilds/${GUILD}/channels`, "PATCH", pos);
+  } catch (e) { if (/discord 429/.test(e.message)) return { voice: ["continua…", ...log] }; throw e; }
+  await env.TT_KV.put("mm_voice_v5", "1");
+  return { voice: log };
+}
