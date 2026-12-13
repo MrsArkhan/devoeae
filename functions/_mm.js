@@ -484,9 +484,15 @@ export async function layoutV2(env) {
     // quem vai pro ARQUIVO (escondido, nada apagado)
     const toArch = [/commands/, /・socials/, /・software/, /・fonts/, /・tutorials/, /・overlays/, /scenepacks/, /Voice Call #2/, /Editing Zone #2/,
                     /after-effects/, /ae-projects/, /alight-motion/, /am-projects/, /capcut/, /song-requests/, /Music 1/, /Music 2/];
+    const skip = await getJ(env, "mm_arch_skip", []);                     // canais do onboarding não podem ser escondidos
     for (const c of toArch.flatMap(re => FA(re))) {
+      if (skip.includes(c.id)) continue;
+      if (!isArch(c)) {
+        try { await call(`/channels/${c.id}`, "PATCH", { permission_overwrites: archOw }); c.permission_overwrites = archOw; }
+        catch (e) { if (/350003/.test(e.message)) { skip.push(c.id); await putJ(env, "mm_arch_skip", skip); log.push("onboarding: " + c.name); continue; } throw e; }
+      }
       await move(c, arch);
-      if (!isArch(c)) { await call(`/channels/${c.id}`, "PATCH", { permission_overwrites: archOw }); c.permission_overwrites = archOw; }
+      if (c.parent_id === arch.id && !isArch(c)) { await call(`/channels/${c.id}`, "PATCH", { permission_overwrites: archOw }); c.permission_overwrites = archOw; }
     }
 
     // categorias que ficaram vazias
