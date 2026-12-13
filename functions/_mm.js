@@ -361,29 +361,32 @@ export async function setupLevelRoles(env, onlyPos = false) {
   return out;
 }
 
-/* ---------- SERVER STATS: 4 canais de voz trancados (total, membros, bots, meta) ---------- */
-const STATS = [["all", /^All Members:/, n => `All Members: ${n.all}`], ["hum", /^Members:/, n => `Members: ${n.hum}`],
-               ["bot", /^Bots:/, n => `Bots: ${n.bot}`], ["goal", /^Goal:/, n => `Goal: ${n.goal}`]];
+/* ---------- SERVER STATS: 2 canais de voz trancados (membros e meta) ---------- */
+const STATS = [["all", /^Members:/, n => `Members: ${n.all}`], ["goal", /^Goal:/, n => `Goal: ${n.goal}`]];
+const STATS_CAT = "📊 SERVER STATS 📊";
 export async function statsTick(env) {
   const chans = await api(env, `/guilds/${GUILD}/channels`);
   const cat = chans.find(c => c.type === 4 && /SERVER STATS/i.test(c.name));
   if (!cat) return { stats: "sem categoria" };
+  if (cat.name !== STATS_CAT) await api(env, `/channels/${cat.id}`, "PATCH", { name: STATS_CAT });
   const mem = await api(env, `/guilds/${GUILD}/members?limit=1000`);
-  const bot = mem.filter(m => m.user.bot).length, all = mem.length;
+  const all = mem.length;
   const goal = all < 1000 ? Math.ceil((all + 1) / 250) * 250 : Math.ceil((all + 1) / 1000) * 1000;
-  const n = { all, hum: all - bot, bot, goal };
-  const vcs = chans.filter(c => c.type === 2 && c.parent_id === cat.id);
-  const old = vcs.find(c => /Membros :/.test(c.name));                    // canal antigo vira o "All Members"
-  const ow = (old || vcs[0] || {}).permission_overwrites || [{ id: GUILD, type: 0, allow: "0", deny: String(1n << 20n) }];
+  const n = { all, goal };
+  let vcs = chans.filter(c => c.type === 2 && c.parent_id === cat.id);
+  // versão anterior tinha 4 contadores: some com "Bots" e com o "Members" de humanos; "All Members" vira "Members"
+  const allM = vcs.find(c => /^All Members:/.test(c.name));
+  for (const c of vcs.filter(c => /^Bots:/.test(c.name) || (allM && /^Members:/.test(c.name)))) await api(env, `/channels/${c.id}`, "DELETE");
+  vcs = vcs.filter(c => !/^Bots:/.test(c.name) && !(allM && /^Members:/.test(c.name)));
+  const ow = (vcs[0] || {}).permission_overwrites || [{ id: GUILD, type: 0, allow: "0", deny: String(1n << 20n) }];
   const out = [], ids = [];
   for (const [key, re, fmt] of STATS) {
     const name = fmt(n);
-    let c = vcs.find(x => re.test(x.name)) || (key === "all" ? old : null);
-    if (!c) c = await api(env, `/guilds/${GUILD}/channels`, "POST", { name, type: 2, parent_id: cat.id, permission_overwrites: ow, position: STATS.findIndex(x => x[0] === key) });
+    let c = vcs.find(x => re.test(x.name)) || (key === "all" ? allM || vcs.find(x => /Membros :/.test(x.name)) : null);
+    if (!c) c = await api(env, `/guilds/${GUILD}/channels`, "POST", { name, type: 2, parent_id: cat.id, permission_overwrites: ow });
     else if (c.name !== name) await api(env, `/channels/${c.id}`, "PATCH", { name });
     out.push(name); ids.push(c.id);
   }
-  // ordem fixa: All Members, Members, Bots, Goal
   const cur = vcs.slice().sort((a, b) => a.position - b.position).map(c => c.id);
   if (cur.join() !== ids.join() && cur.length === ids.length) await api(env, `/guilds/${GUILD}/channels`, "PATCH", ids.map((id, i) => ({ id, position: i })));
   return { stats: out };
