@@ -495,6 +495,10 @@ export async function layoutV2(env) {
       if (c.parent_id === arch.id && !isArch(c)) { await call(`/channels/${c.id}`, "PATCH", { permission_overwrites: archOw }); c.permission_overwrites = archOw; }
     }
 
+    // canal do onboarding que já tinha ido pro arquivo volta pra uma categoria visível
+    for (const c of ch.filter(c => skip.includes(c.id) && c.parent_id === arch.id))
+      await move(c, /fonts|tutorials|overlays|software|scenepacks|sfx/.test(c.name) ? edit : comm);
+
     // categorias que ficaram vazias
     for (const re of [/Socials/i, /Resources/i, /Projects/i, /\|\s*Music/i]) {
       const cat = C(re);
