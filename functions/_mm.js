@@ -451,7 +451,7 @@ const B = { VIEW: 1024n, SEND: 2048n, CONNECT: 1n << 20n };
 export async function layoutV2(env) {
   if (await env.TT_KV.get("mm_layout_v2")) return { layout2: "já feito" };
   let budget = 30; const log = [];
-  const call = async (...a) => { if (budget-- <= 0) throw new Error("BUDGET"); return api(env, ...a); };
+  const call = async (...a) => { if (budget-- <= 0) throw new Error("BUDGET"); await new Promise(r => setTimeout(r, 350)); return api(env, ...a); };
   try {
     const ch = await call(`/guilds/${GUILD}/channels`);
     const C = re => ch.find(c => c.type === 4 && re.test(c.name));
@@ -529,7 +529,7 @@ export async function layoutV2(env) {
     await env.TT_KV.put("mm_layout_v2", new Date().toISOString());
     return { layout2: log };
   } catch (e) {
-    if (String(e.message) === "BUDGET") return { layout2: ["continua…", ...log] };
+    if (String(e.message) === "BUDGET" || /discord 429/.test(e.message)) return { layout2: ["continua…", ...log] };
     throw e;
   }
 }
