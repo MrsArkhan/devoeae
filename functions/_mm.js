@@ -375,14 +375,17 @@ export async function statsTick(env) {
   const vcs = chans.filter(c => c.type === 2 && c.parent_id === cat.id);
   const old = vcs.find(c => /Membros :/.test(c.name));                    // canal antigo vira o "All Members"
   const ow = (old || vcs[0] || {}).permission_overwrites || [{ id: GUILD, type: 0, allow: "0", deny: String(1n << 20n) }];
-  const out = [];
+  const out = [], ids = [];
   for (const [key, re, fmt] of STATS) {
     const name = fmt(n);
     let c = vcs.find(x => re.test(x.name)) || (key === "all" ? old : null);
     if (!c) c = await api(env, `/guilds/${GUILD}/channels`, "POST", { name, type: 2, parent_id: cat.id, permission_overwrites: ow, position: STATS.findIndex(x => x[0] === key) });
     else if (c.name !== name) await api(env, `/channels/${c.id}`, "PATCH", { name });
-    out.push(name);
+    out.push(name); ids.push(c.id);
   }
+  // ordem fixa: All Members, Members, Bots, Goal
+  const cur = vcs.slice().sort((a, b) => a.position - b.position).map(c => c.id);
+  if (cur.join() !== ids.join() && cur.length === ids.length) await api(env, `/guilds/${GUILD}/channels`, "PATCH", ids.map((id, i) => ({ id, position: i })));
   return { stats: out };
 }
 
