@@ -699,3 +699,22 @@ export async function onboardV6(env) {
   await env.TT_KV.put("mm_onboard_v6", "1");
   return { onboard: log };
 }
+
+/* ---------- v7: tutorials e overlays voltam do arquivo pro 📦 | Resources ---------- */
+export async function restoreV7(env) {
+  if (await env.TT_KV.get("mm_restore_v7")) return {};
+  const ch = await api(env, `/guilds/${GUILD}/channels`);
+  const res = ch.find(c => c.type === 4 && /Resources/i.test(c.name));
+  if (!res) return { restore: "sem Resources" };
+  const log = [];
+  for (const re of [/・tutorials/, /・overlays/]) {
+    const c = ch.find(x => x.type !== 4 && re.test(x.name));
+    if (c && c.parent_id !== res.id) {   // lock_permissions: pega as permissões públicas do Resources
+      await api(env, `/guilds/${GUILD}/channels`, "PATCH", [{ id: c.id, parent_id: res.id, lock_permissions: true }]); log.push("→ " + c.name);
+    }
+  }
+  const kids = ["useful-links", "sfx-audio", "tutorials", "overlays"].map(n => ch.find(c => c.type !== 4 && c.name.includes(n))).filter(Boolean);
+  await api(env, `/guilds/${GUILD}/channels`, "PATCH", kids.map((c, i) => ({ id: c.id, position: i })));
+  await env.TT_KV.put("mm_restore_v7", "1");
+  return { restore: log };
+}
